@@ -7,7 +7,8 @@ Designed as the Windows counterpart to [`agoda-com/macOS-vz-kubelet`](https://gi
 ## Architecture
 
 - **1 Pod = 1 Hyper-V Generation 2 VM**: Each scheduled Pod creates a fast differencing VHDX backed by a read-only golden Windows template VHDX and tears down both the VM and differencing disk on Pod deletion.
-- **Out-of-band KVP networking**: Allocates a host-local IPv4 address on a dedicated Hyper-V virtual switch and injects `RC_VM_IP`, `RC_VM_GATEWAY`, `RC_VM_DNS`, and `RC_VM_HOSTNAME` via Hyper-V Key-Value Pair (KVP) Exchange.
+- **Optional persistent data VHDX (`C:\home\agent`)**: Optionally attaches a secondary dynamic VHDX (named `<namespace>-<workspace>.vhdx` when `workspaces.rc.ayaka.io/workspace` is present, falling back to `<namespace>-<pod>.vhdx` or an explicit annotation name) that is formatted once when RAW and preserved across Pod deletion, suspension, and base OS template upgrades.
+- **Out-of-band KVP networking**: Allocates a host-local IPv4 address on a dedicated Hyper-V virtual switch and injects `RC_VM_IP`, `RC_VM_GATEWAY`, `RC_VM_DNS`, `RC_VM_HOSTNAME`, and optional `RC_VM_DATA_DISK` / `RC_VM_DATA_MOUNT` via Hyper-V Key-Value Pair (KVP) Exchange.
 - **Interactive Desktop Session 1 supervision**: Launches the Pod's main process (default `rc-kube.exe serve`) through Windows Task Scheduler (`-LogonType Interactive`, `-AtLogOn`, unlimited runtime, automatic restart) inside the auto-logged-in user's Interactive Session 1 so DWM/DXGI desktop capture and GUI child processes work natively and survive guest reboots.
 - **Exact-argv Kubelet `exec`, `logs`, and `port-forward`**: Executes commands inside the guest over SSH via `rc-vm-exec.exe` using Base64-encoded JSON `argv` (avoiding shell quoting corruption) with TTY resize and exact exit-code propagation.
 - **Optional Hyper-V GPU Partitioning (GPU-P)**: Automatically detects host partitionable GPUs (`Get-VMHostPartitionableGpu`), attaches `Add-VMGpuPartitionAdapter`, configures MMIO apertures + `GuestControlledCacheTypes` (write-combining), and dynamically syncs host `HostDriverStore`, vendor `nv*.dll`, and VC++ x64 runtime DLLs into new differencing VHDXs when missing.
@@ -23,6 +24,7 @@ By default, `hyperv-vk` registers the node with:
   - `type=virtual-kubelet`
   - `virtual-kubelet.io/provider=hyperv`
   - `hyperv.rc.ayaka.io/gpu-partition=<auto|on|off>`
+  - `hyperv.rc.ayaka.io/data-disk-mode=<off|auto|on>`
   - `node.kubernetes.io/exclude-from-external-load-balancers=true`
 - Taint:
   - `virtual-kubelet.io/provider=hyperv:NoSchedule`
@@ -36,6 +38,18 @@ By default, `hyperv-vk` registers the node with:
 | `hyperv.rc.ayaka.io/gpu-low-mmio-gb` | integer `1`–`4` | `1` | `LowMemoryMappedIoSpace` in GB |
 | `hyperv.rc.ayaka.io/gpu-high-mmio-gb` | integer `1`–`64` | `8` | `HighMemoryMappedIoSpace` in GB |
 | `hyperv.rc.ayaka.io/sync-gpu-drivers` | `true` / `false` | `true` | Offline sync of host `HostDriverStore` / `nv*.dll` / VC++ DLLs into fresh differencing VHDX |
+| `hyperv.rc.ayaka.io/data-disk` | `on`, `off`, or explicit disk name | node `--data-disk-mode` (`off`) | Attach a persistent dynamic data VHDX mounted to `C:\home\agent` |
+| `hyperv.rc.ayaka.io/data-disk-size-gb` | integer `1`–`4096` | node `--default-data-disk-gb` (`20`) | Maximum dynamic VHDX size in GB when creating a new data disk |
+
+### Persistent Data Disk Modes & Naming
+
+Configure node-wide defaults with `--data-disks-dir` (default `C:\ProgramData\hyperv-vk\data`), `--data-disk-mode`, and `--default-data-disk-gb` (default `20`):
+
+- `off` (default): backward-compatible ephemeral mode; only Pods with `hyperv.rc.ayaka.io/data-disk: "on"` or an explicit disk name attach a persistent data VHDX.
+- `auto`: automatically attaches a persistent data VHDX to Pods carrying the `workspaces.rc.ayaka.io/workspace` label (unless opted out with `hyperv.rc.ayaka.io/data-disk: "off"`).
+- `on`: attaches a persistent data VHDX to every Pod unless opted out with `hyperv.rc.ayaka.io/data-disk: "off"`.
+
+Disk files are named `<namespace>-<workspace>.vhdx` when the `workspaces.rc.ayaka.io/workspace` label is set (so recreating a Workspace Pod reuses the same data disk), falling back to `<namespace>-<pod>.vhdx` or the explicit name provided in `hyperv.rc.ayaka.io/data-disk`. On Pod deletion, `hyperv-vk` stops the VM, detaches secondary disks, removes the VM, and deletes **only** the ephemeral OS differencing VHDX—persistent data VHDXs are never deleted automatically. Inside the guest, `rc-vm-net.ps1` initializes and formats only `RAW` uninitialized disks as GPT/NTFS and mounts existing disks directly to `C:\home\agent` without overwriting data.
 
 ## Build
 
@@ -46,8 +60,10 @@ make build-windows
 ```
 
 `make build-windows` outputs:
-- `bin/hyperv-vk.exe` (host Virtual Kubelet provider)
+- `bin/hyperv-vk.exe` (host Virtual Kubelet provider; supports `--version`)
 - `bin/rc-vm-exec.exe` (guest exact-argv helper staged into `C:\rc\bin\`)
+
+Tagged releases (`v*`) are built automatically via GoReleaser (`.goreleaser.yml` and `.github/workflows/release.yml`), publishing a `windows/amd64` `.zip` archive (containing `hyperv-vk.exe`, `rc-vm-exec.exe`, `scripts/setup-hyperv-vk.ps1`, and `scripts/swap-service.ps1`) along with `checksums.txt`.
 
 ## Host Provisioning (Windows Hyper-V)
 
@@ -72,5 +88,5 @@ Run an elevated PowerShell session on the Hyper-V host with your Windows ISO, `O
 ## Current Boundaries
 
 - Single-container Pods only (first container entrypoint runs as the guest's Interactive Session 1 task).
-- No Kubernetes CSI PVC, ConfigMap, or Secret volume mounts inside guest VMs; each Pod's root disk is an ephemeral differencing VHDX deleted on Pod removal.
+- No Kubernetes CSI PVC, ConfigMap, or Secret volume mounts inside guest VMs; each Pod's root OS disk is an ephemeral differencing VHDX deleted on Pod removal (use optional persistent data VHDXs for durable `C:\home\agent` state).
 - No CNI `NetworkPolicy` enforcement on guest VM traffic.

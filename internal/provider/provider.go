@@ -42,13 +42,14 @@ type GuestClient interface {
 }
 
 type vmPodState struct {
-	Namespace string      `json:"namespace"`
-	Name      string      `json:"name"`
-	VMName    string      `json:"vmName"`
-	VHDXPath  string      `json:"vhdxPath"`
-	IP        string      `json:"ip"`
-	Octet     int         `json:"octet"`
-	Pod       *corev1.Pod `json:"-"`
+	Namespace    string      `json:"namespace"`
+	Name         string      `json:"name"`
+	VMName       string      `json:"vmName"`
+	VHDXPath     string      `json:"vhdxPath"`
+	DataDiskPath string      `json:"dataDiskPath,omitempty"`
+	IP           string      `json:"ip"`
+	Octet        int         `json:"octet"`
+	Pod          *corev1.Pod `json:"-"`
 }
 
 // Provider implements Virtual Kubelet's PodLifecycleHandler and PodNotifier interfaces
@@ -256,6 +257,9 @@ func (p *Provider) ConfigureNode(n *corev1.Node) {
 	if mode, err := NormalizeGPUMode(p.cfg.GPUPartition); err == nil {
 		n.Labels[LabelGPUPartition] = mode
 	}
+	if mode, err := NormalizeDataDiskMode(p.cfg.DataDiskMode); err == nil {
+		n.Labels[LabelDataDiskMode] = mode
+	}
 	n.Labels[corev1.LabelNodeExcludeBalancers] = "true"
 
 	capacity := corev1.ResourceList{
@@ -447,6 +451,21 @@ func (p *Provider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 		return err
 	}
 
+	dataDiskCfg, err := p.cfg.ResolveDataDiskConfig(pod)
+	if err != nil {
+		log.Printf("[CreatePod] %s invalid data disk configuration: %v", key, err)
+		p.setPodFailed(st, err)
+		return err
+	}
+	if dataDiskCfg.Enabled {
+		p.mu.Lock()
+		st.DataDiskPath = dataDiskCfg.Path
+		raw, _ := json.MarshalIndent(st, "", "  ")
+		_ = os.WriteFile(p.stateFilePath(st.Namespace, st.Name), raw, 0o600)
+		p.mu.Unlock()
+		log.Printf("[CreatePod] %s attaching persistent data disk %s (%dGB -> %s)", key, dataDiskCfg.Path, dataDiskCfg.SizeGB, dataDiskCfg.MountPath)
+	}
+
 	vcpus, memGB, maxMemGB := p.resolveResources(pod)
 	spec := hyperv.VMSpec{
 		VMName:       st.VMName,
@@ -462,6 +481,7 @@ func (p *Provider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 		MinMemoryGB:  p.cfg.MinMemoryGB,
 		MaxMemoryGB:  maxMemGB,
 		GPU:          gpuCfg,
+		DataDisk:     dataDiskCfg,
 	}
 
 	if err := p.vm.EnsureAndStart(ctx, spec); err != nil {

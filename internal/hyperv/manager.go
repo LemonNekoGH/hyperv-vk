@@ -19,6 +19,14 @@ type GPUConfig struct {
 	SyncDrivers  bool
 }
 
+// DataDiskConfig controls an optional persistent secondary data VHDX attached to a VM.
+type DataDiskConfig struct {
+	Enabled   bool
+	Path      string
+	SizeGB    int
+	MountPath string
+}
+
 // VMSpec describes the Hyper-V virtual machine to create or start for a Pod.
 type VMSpec struct {
 	VMName       string
@@ -34,6 +42,7 @@ type VMSpec struct {
 	MinMemoryGB  int
 	MaxMemoryGB  int
 	GPU          GPUConfig
+	DataDisk     DataDiskConfig
 }
 
 // VMInfo summarizes an existing Hyper-V VM on the host.
@@ -117,6 +126,18 @@ func BuildStartVMScript(spec VMSpec) string {
 	if spec.GPU.SyncDrivers {
 		syncDriversFlag = "$true"
 	}
+	dataDiskEnabledFlag := "$false"
+	if spec.DataDisk.Enabled {
+		dataDiskEnabledFlag = "$true"
+	}
+	dataDiskSizeGB := spec.DataDisk.SizeGB
+	if dataDiskSizeGB <= 0 {
+		dataDiskSizeGB = 20
+	}
+	dataMountPath := spec.DataDisk.MountPath
+	if dataMountPath == "" {
+		dataMountPath = `C:\home\agent`
+	}
 
 	return fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -137,6 +158,10 @@ $gpuInstancePath = '%s'
 $gpuLowMmioGB = %d
 $gpuHighMmioGB = %d
 $syncGpuDrivers = %s
+$dataDiskEnabled = %s
+$dataVhdx = '%s'
+$dataDiskSizeBytes = [uint64]%d * 1GB
+$dataMountPath = '%s'
 
 if (-not (Test-Path $template)) {
   throw "Template VHDX not found: $template"
@@ -280,7 +305,30 @@ if ($gpuMode -ne 'off' -and $vm.State -eq 'Off') {
   }
 }
 
-# Inject KVP metadata (RC_VM_IP, RC_VM_GATEWAY, RC_VM_DNS, RC_VM_HOSTNAME)
+# Attach optional persistent data VHDX (created dynamically on first use, reused across Pod recreations)
+if ($dataDiskEnabled) {
+  if (-not $dataVhdx) {
+    throw "Data disk enabled but data VHDX path is empty"
+  }
+  $dataDir = Split-Path -Parent $dataVhdx
+  if ($dataDir -and (-not (Test-Path $dataDir))) {
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+  }
+  if (-not (Test-Path $dataVhdx)) {
+    New-VHD -Path $dataVhdx -SizeBytes $dataDiskSizeBytes -Dynamic | Out-Null
+    Write-Host "DATA_VHDX_CREATED $dataVhdx"
+  } else {
+    Write-Host "DATA_VHDX_REUSED $dataVhdx"
+  }
+  $attachedDrives = @(Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue)
+  $alreadyAttached = $attachedDrives | Where-Object { $_.Path -eq $dataVhdx } | Select-Object -First 1
+  if (-not $alreadyAttached) {
+    Add-VMHardDiskDrive -VMName $vmName -ControllerType SCSI -Path $dataVhdx | Out-Null
+    Write-Host "DATA_VHDX_ATTACHED $dataVhdx"
+  }
+}
+
+# Inject KVP metadata (RC_VM_IP, RC_VM_GATEWAY, RC_VM_DNS, RC_VM_HOSTNAME, RC_VM_DATA_DISK)
 $vmms = Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_VirtualSystemManagementService
 $vmObj = Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_ComputerSystem -Filter "ElementName='$vmName'"
 $kvpData = @{
@@ -288,6 +336,10 @@ $kvpData = @{
   'RC_VM_GATEWAY' = $gw
   'RC_VM_DNS' = $dns
   'RC_VM_HOSTNAME' = $hostname
+  'RC_VM_DATA_DISK' = $(if ($dataDiskEnabled) { '1' } else { '0' })
+}
+if ($dataDiskEnabled) {
+  $kvpData['RC_VM_DATA_MOUNT'] = $dataMountPath
 }
 foreach ($k in $kvpData.Keys) {
   $item = New-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_KvpExchangeDataItem -Property @{
@@ -324,10 +376,15 @@ Write-Host "VM_STARTED $vmName IP=$ip"
 		lowMMIOGB,
 		highMMIOGB,
 		syncDriversFlag,
+		dataDiskEnabledFlag,
+		EscapePS(spec.DataDisk.Path),
+		dataDiskSizeGB,
+		EscapePS(dataMountPath),
 	)
 }
 
-// BuildDeleteVMScript renders the PowerShell script that stops and deletes a VM and its VHDX.
+// BuildDeleteVMScript renders the PowerShell script that stops and deletes a VM and
+// its ephemeral OS differencing VHDX while detaching and preserving any secondary data VHDX.
 func BuildDeleteVMScript(vmName, vhdxPath string) string {
 	return fmt.Sprintf(`
 $ErrorActionPreference = 'SilentlyContinue'
@@ -338,8 +395,11 @@ if ($vm) {
   if ($vm.State -ne 'Off') {
     Stop-VM -Name $vmName -TurnOff -Force
   }
+  # Detach any secondary/persistent data VHDXs before deleting the VM; never delete them.
+  Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $vhdx } | Remove-VMHardDiskDrive -ErrorAction SilentlyContinue
   Remove-VM -Name $vmName -Force
 }
+# Only remove the ephemeral per-pod OS differencing VHDX.
 if ($vhdx -and (Test-Path $vhdx)) {
   Remove-Item -Path $vhdx -Force
 }

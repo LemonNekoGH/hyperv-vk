@@ -57,6 +57,9 @@ func main() {
 
 	flag.StringVar(&cfg.TemplateVHDX, "template-vhdx", `C:\ProgramData\hyperv-vk\templates\win11-base.vhdx`, "Read-only base Windows template VHDX")
 	flag.StringVar(&cfg.PodsDir, "pods-dir", `C:\ProgramData\hyperv-vk\pods`, "Directory for per-pod differencing VHDX and state")
+	flag.StringVar(&cfg.DataDisksDir, "data-disks-dir", `C:\ProgramData\hyperv-vk\data`, "Directory for persistent per-workspace data VHDX files")
+	flag.StringVar(&cfg.DataDiskMode, "data-disk-mode", "off", "Persistent data disk mode: off, auto, or on")
+	flag.IntVar(&cfg.DefaultDataDiskGB, "default-data-disk-gb", 20, "Default dynamic size in GB for newly created persistent data VHDX files")
 	flag.StringVar(&cfg.VSwitch, "vswitch", "hyperv-vk-vswitch", "Hyper-V virtual switch name")
 	flag.StringVar(&cfg.VMPrefix, "vm-prefix", "rc-pod-", "Prefix for Hyper-V VM names managed by this provider")
 	flag.StringVar(&sshKeyPath, "ssh-key", `C:\ProgramData\hyperv-vk\ssh\guest_ed25519`, "SSH private key for guest agent user")
@@ -207,9 +210,10 @@ func main() {
 	}
 
 	log.Printf(
-		"Starting hyperv-vk version=%s node=%s ip=%s port=%d template=%s gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v client-auth=%s kubelet-auth=%s",
+		"Starting hyperv-vk version=%s node=%s ip=%s port=%d template=%s gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v data-disk=%s data-dir=%s default-data-gb=%d client-auth=%s kubelet-auth=%s",
 		version, cfg.NodeName, cfg.NodeIP, cfg.ListenPort, cfg.TemplateVHDX,
 		cfg.GPUPartition, cfg.GPULowMMIOGB, cfg.GPUHighMMIOGB, cfg.SyncGPUDrivers,
+		cfg.DataDiskMode, cfg.DataDisksDir, cfg.DefaultDataDiskGB,
 		clientAuthMode, kubeletAuthMode,
 	)
 

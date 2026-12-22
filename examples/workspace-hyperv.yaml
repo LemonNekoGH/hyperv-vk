@@ -3,6 +3,9 @@ kind: Workspace
 metadata:
   name: win-desktop
   namespace: rc-dev
+  # When the host hyperv-vk runs with --data-disk-mode=auto (or when the Pod carries
+  # hyperv.rc.ayaka.io/data-disk: "on"), Pods labeled workspaces.rc.ayaka.io/workspace=win-desktop
+  # reuse C:\ProgramData\hyperv-vk\data\rc-dev-win-desktop.vhdx mounted at C:\home\agent.
 spec:
   desiredState: Running
   image: hyperv/win11:base

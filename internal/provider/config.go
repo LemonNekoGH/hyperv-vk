@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,19 +23,30 @@ const (
 	AnnotationGPUHighMMIOGB = "hyperv.rc.ayaka.io/gpu-high-mmio-gb"
 	// AnnotationSyncGPUDrivers overrides offline HostDriverStore/VC++ sync for new differencing VHDXs.
 	AnnotationSyncGPUDrivers = "hyperv.rc.ayaka.io/sync-gpu-drivers"
+	// AnnotationDataDisk enables/disables or names the persistent data VHDX ("on", "off", or explicit disk name).
+	AnnotationDataDisk = "hyperv.rc.ayaka.io/data-disk"
+	// AnnotationDataDiskSizeGB overrides the dynamic data VHDX maximum size in GB (range 1..4096).
+	AnnotationDataDiskSizeGB = "hyperv.rc.ayaka.io/data-disk-size-gb"
 
 	// LabelGPUPartition advertises the node's default GPU-P mode.
 	LabelGPUPartition = "hyperv.rc.ayaka.io/gpu-partition"
+	// LabelDataDiskMode advertises the node's default persistent data disk mode.
+	LabelDataDiskMode = "hyperv.rc.ayaka.io/data-disk-mode"
+	// LabelWorkspace identifies the owning rc Workspace for stable data disk naming across Pod recreations.
+	LabelWorkspace = "workspaces.rc.ayaka.io/workspace"
 )
 
 // Config holds validated runtime configuration for the Hyper-V Virtual Kubelet provider.
 type Config struct {
-	NodeName        string
-	NodeIP          string
-	ListenPort      int
-	TemplateVHDX    string
-	PodsDir         string
-	VSwitch         string
+	NodeName          string
+	NodeIP            string
+	ListenPort        int
+	TemplateVHDX      string
+	PodsDir           string
+	DataDisksDir      string
+	DataDiskMode      string
+	DefaultDataDiskGB int
+	VSwitch           string
 	VMPrefix        string
 	SSHUser         string
 	SubnetPrefix    string
@@ -115,6 +127,12 @@ func (c Config) WithDefaults() Config {
 	if c.GPUHighMMIOGB <= 0 {
 		c.GPUHighMMIOGB = 8
 	}
+	if c.DataDiskMode == "" {
+		c.DataDiskMode = "off"
+	}
+	if c.DefaultDataDiskGB <= 0 {
+		c.DefaultDataDiskGB = 20
+	}
 	if c.SSHWaitTimeout <= 0 {
 		c.SSHWaitTimeout = 4 * time.Minute
 	}
@@ -159,7 +177,31 @@ func (c Config) Validate() error {
 	if c.GPUHighMMIOGB < 1 || c.GPUHighMMIOGB > 64 {
 		return fmt.Errorf("gpu-high-mmio-gb=%d must be in [1, 64]", c.GPUHighMMIOGB)
 	}
+	dataDiskMode, err := NormalizeDataDiskMode(c.DataDiskMode)
+	if err != nil {
+		return err
+	}
+	if dataDiskMode != "off" && strings.TrimSpace(c.DataDisksDir) == "" {
+		return fmt.Errorf("data-disks-dir is required when data-disk-mode=%s", dataDiskMode)
+	}
+	if c.DefaultDataDiskGB < 1 || c.DefaultDataDiskGB > 4096 {
+		return fmt.Errorf("default-data-disk-gb=%d must be in [1, 4096]", c.DefaultDataDiskGB)
+	}
 	return nil
+}
+
+// NormalizeDataDiskMode normalizes node-level persistent data disk mode to "off", "auto", or "on".
+func NormalizeDataDiskMode(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "off", "false", "no", "0", "disabled":
+		return "off", nil
+	case "auto":
+		return "auto", nil
+	case "on", "true", "yes", "1", "enabled":
+		return "on", nil
+	default:
+		return "", fmt.Errorf("unsupported data-disk-mode %q (expected off, auto, or on)", raw)
+	}
 }
 
 // NormalizeGPUMode normalizes CLI/annotation GPU-P mode values to "auto", "on", or "off".
@@ -225,4 +267,128 @@ func (c Config) ResolveGPUConfig(pod *corev1.Pod) (hyperv.GPUConfig, error) {
 		cfg.SyncDrivers = b
 	}
 	return cfg, nil
+}
+
+// ResolveDataDiskConfig resolves effective persistent data VHDX settings from node defaults,
+// Pod annotations, and rc Workspace labels.
+func (c Config) ResolveDataDiskConfig(pod *corev1.Pod) (hyperv.DataDiskConfig, error) {
+	nodeMode, err := NormalizeDataDiskMode(c.DataDiskMode)
+	if err != nil {
+		return hyperv.DataDiskConfig{}, err
+	}
+
+	sizeGB := c.DefaultDataDiskGB
+	if sizeGB <= 0 {
+		sizeGB = 20
+	}
+
+	var rawAnn string
+	var wsName string
+	if pod != nil {
+		if v, ok := pod.Annotations[AnnotationDataDiskSizeGB]; ok && strings.TrimSpace(v) != "" {
+			gb, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || gb < 1 || gb > 4096 {
+				return hyperv.DataDiskConfig{}, fmt.Errorf("annotation %s=%q must be an integer in [1, 4096]", AnnotationDataDiskSizeGB, v)
+			}
+			sizeGB = gb
+		}
+		rawAnn = strings.TrimSpace(pod.Annotations[AnnotationDataDisk])
+		wsName = strings.TrimSpace(pod.Labels[LabelWorkspace])
+	}
+
+	enabled := false
+	explicitName := ""
+	if rawAnn != "" {
+		switch strings.ToLower(rawAnn) {
+		case "off", "false", "no", "0", "disabled":
+			enabled = false
+		case "on", "true", "yes", "1", "enabled":
+			enabled = true
+		default:
+			enabled = true
+			explicitName = rawAnn
+		}
+	} else {
+		switch nodeMode {
+		case "on":
+			enabled = true
+		case "auto":
+			enabled = wsName != ""
+		case "off":
+			enabled = false
+		}
+	}
+
+	if !enabled {
+		return hyperv.DataDiskConfig{Enabled: false}, nil
+	}
+
+	if strings.TrimSpace(c.DataDisksDir) == "" {
+		return hyperv.DataDiskConfig{}, fmt.Errorf("data-disks-dir must be configured when persistent data disk is enabled")
+	}
+
+	diskName := explicitName
+	if diskName != "" {
+		if len(diskName) > 5 && strings.EqualFold(diskName[len(diskName)-5:], ".vhdx") {
+			diskName = diskName[:len(diskName)-5]
+		}
+	} else {
+		ns := "default"
+		podName := ""
+		if pod != nil {
+			if strings.TrimSpace(pod.Namespace) != "" {
+				ns = strings.TrimSpace(pod.Namespace)
+			}
+			podName = strings.TrimSpace(pod.Name)
+		}
+		if wsName != "" {
+			diskName = ns + "-" + wsName
+		} else {
+			diskName = ns + "-" + podName
+		}
+	}
+
+	if err := validateDataDiskName(diskName); err != nil {
+		return hyperv.DataDiskConfig{}, fmt.Errorf("invalid data disk name %q: %w", diskName, err)
+	}
+
+	sshUser := strings.TrimSpace(c.SSHUser)
+	if sshUser == "" {
+		sshUser = "agent"
+	}
+
+	return hyperv.DataDiskConfig{
+		Enabled:   true,
+		Path:      joinHostPath(c.DataDisksDir, diskName+".vhdx"),
+		SizeGB:    sizeGB,
+		MountPath: `C:\home\` + sshUser,
+	}, nil
+}
+
+func validateDataDiskName(name string) error {
+	if name == "" {
+		return fmt.Errorf("name must not be empty")
+	}
+	if strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
+		return fmt.Errorf("name must not start with '.' or contain '..'")
+	}
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		ok := (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') ||
+			ch == '-' || ch == '_' || ch == '.'
+		if !ok {
+			return fmt.Errorf("contains disallowed character %q", ch)
+		}
+	}
+	return nil
+}
+
+func joinHostPath(dir, file string) string {
+	dir = strings.TrimSpace(dir)
+	if strings.Contains(dir, `\`) {
+		return strings.TrimRight(dir, `\`) + `\` + file
+	}
+	return filepath.Join(dir, file)
 }

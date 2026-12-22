@@ -10,6 +10,9 @@ param(
   [string]$IsoPath = 'C:\ProgramData\hyperv-vk\downloads\win11.iso',
   [string]$TemplateVhdx = 'C:\ProgramData\hyperv-vk\templates\win11-base.vhdx',
   [string]$PodsDir = 'C:\ProgramData\hyperv-vk\pods',
+  [string]$DataDisksDir = 'C:\ProgramData\hyperv-vk\data',
+  [string]$DataDiskMode = 'off',
+  [int]$DefaultDataDiskGB = 20,
   [string]$OpenSshZip = 'C:\ProgramData\hyperv-vk\downloads\OpenSSH-Win64.zip',
   [string]$VcRedistExe = 'C:\ProgramData\hyperv-vk\downloads\vc_redist.x64.exe',
   [string]$WinSwExe = 'C:\ProgramData\hyperv-vk\downloads\WinSW-x64.exe',
@@ -41,7 +44,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $templateDir = Split-Path -Parent $TemplateVhdx
 $logFile = Join-Path $InstallDir 'setup.log'
-New-Item -ItemType Directory -Force -Path $InstallDir, $templateDir, $PodsDir | Out-Null
+$initDirs = @($InstallDir, $templateDir, $PodsDir)
+if ($DataDisksDir) { $initDirs += $DataDisksDir }
+New-Item -ItemType Directory -Force -Path $initDirs | Out-Null
 
 function Write-SetupLog([string]$Message) {
   $line = "$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK') $Message"
@@ -208,15 +213,91 @@ function WLog(`$m) { Add-Content -Path `$log -Value ("`$(Get-Date -Format 's') `
 
 WLog "=== rc-vm-net starting ==="
 `$ip = `$null; `$gw = '$GatewayIP'; `$dns = '$DnsIP'
+`$dataDiskFlag = `$null; `$dataMount = 'C:\home\$GuestUser'
 for (`$i = 0; `$i -lt 15; `$i++) {
   `$kvp = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Virtual Machine\External' -ErrorAction SilentlyContinue
   if (`$kvp -and `$kvp.RC_VM_IP) {
     `$ip = `$kvp.RC_VM_IP
     if (`$kvp.RC_VM_GATEWAY) { `$gw = `$kvp.RC_VM_GATEWAY }
     if (`$kvp.RC_VM_DNS) { `$dns = `$kvp.RC_VM_DNS }
+    if (`$null -ne `$kvp.RC_VM_DATA_DISK) { `$dataDiskFlag = "`$(`$kvp.RC_VM_DATA_DISK)" }
+    if (`$kvp.RC_VM_DATA_MOUNT) { `$dataMount = `$kvp.RC_VM_DATA_MOUNT }
     break
   }
   Start-Sleep -Seconds 1
+}
+
+# Mount optional persistent secondary data VHDX before bringing up static IP / SSH
+# so C:\home\$GuestUser is ready before rc-kube.exe serve starts.
+try {
+  `$dataDisk = `$null
+  if (`$dataDiskFlag -eq '1') {
+    for (`$i = 0; `$i -lt 15; `$i++) {
+      `$dataDisk = Get-Disk | Where-Object { `$_.Number -gt 0 -and -not `$_.IsBoot -and -not `$_.IsSystem } | Sort-Object Number | Select-Object -First 1
+      if (`$dataDisk) { break }
+      Start-Sleep -Seconds 1
+    }
+    if (-not `$dataDisk) {
+      WLog "WARNING: RC_VM_DATA_DISK=1 set in KVP but no secondary disk was detected"
+    }
+  } elseif (`$dataDiskFlag -ne '0') {
+    `$dataDisk = Get-Disk | Where-Object { `$_.Number -gt 0 -and -not `$_.IsBoot -and -not `$_.IsSystem } | Sort-Object Number | Select-Object -First 1
+  }
+
+  if (`$dataDisk) {
+    if (`$dataDisk.IsOffline) {
+      Set-Disk -Number `$dataDisk.Number -IsOffline `$false -ErrorAction Stop
+    }
+    if (`$dataDisk.IsReadOnly) {
+      Set-Disk -Number `$dataDisk.Number -IsReadOnly `$false -ErrorAction Stop
+    }
+    `$dataDisk = Get-Disk -Number `$dataDisk.Number -ErrorAction Stop
+
+    `$dataPart = `$null
+    `$freshFormat = `$false
+    if (`$dataDisk.PartitionStyle -eq 'RAW') {
+      WLog "Initializing RAW data disk #`$(`$dataDisk.Number) as GPT + NTFS"
+      Initialize-Disk -Number `$dataDisk.Number -PartitionStyle GPT -ErrorAction Stop | Out-Null
+      `$dataPart = New-Partition -DiskNumber `$dataDisk.Number -UseMaximumSize -ErrorAction Stop
+      Format-Volume -Partition `$dataPart -FileSystem NTFS -NewFileSystemLabel 'rc-data' -Confirm:`$false -ErrorAction Stop | Out-Null
+      `$dataPart = Get-Partition -DiskNumber `$dataDisk.Number -PartitionNumber `$dataPart.PartitionNumber -ErrorAction Stop
+      `$freshFormat = `$true
+    } else {
+      WLog "Reusing existing data disk #`$(`$dataDisk.Number) (PartitionStyle=`$(`$dataDisk.PartitionStyle)); skipping format"
+      `$dataPart = Get-Partition -DiskNumber `$dataDisk.Number -ErrorAction SilentlyContinue | Where-Object { `$_.Type -eq 'Basic' } | Sort-Object Size -Descending | Select-Object -First 1
+      if (-not `$dataPart) {
+        `$dataPart = Get-Partition -DiskNumber `$dataDisk.Number -ErrorAction SilentlyContinue | Where-Object { `$_.Type -ne 'Reserved' -and `$_.Size -gt 0 } | Sort-Object Size -Descending | Select-Object -First 1
+      }
+    }
+
+    if (`$dataPart) {
+      `$normalizedMount = `$dataMount.TrimEnd('\') + '\'
+      `$hasAccessPath = @(`$dataPart.AccessPaths | Where-Object { `$_ -ieq `$normalizedMount -or `$_ -ieq `$dataMount }).Count -gt 0
+      if (-not `$hasAccessPath) {
+        if (Test-Path `$dataMount) {
+          `$item = Get-Item -Path `$dataMount -Force
+          if (`$item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            [IO.Directory]::Delete(`$dataMount, `$false)
+          } else {
+            Get-ChildItem -Path `$dataMount -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+        }
+        New-Item -ItemType Directory -Force -Path `$dataMount | Out-Null
+        `$dataPart | Add-PartitionAccessPath -AccessPath `$dataMount -ErrorAction Stop
+        WLog "Mounted data disk #`$(`$dataDisk.Number) partition #`$(`$dataPart.PartitionNumber) -> `$dataMount"
+      } else {
+        WLog "Data disk #`$(`$dataDisk.Number) already mounted at `$dataMount"
+      }
+      New-Item -ItemType Directory -Force -Path (Join-Path `$dataMount '.rc\processes') | Out-Null
+      if (`$freshFormat) {
+        & icacls.exe `$dataMount /grant "${GuestUser}:(OI)(CI)F" *>> `$log
+      }
+    } else {
+      WLog "WARNING: Data disk #`$(`$dataDisk.Number) has no usable partition; skipping mount"
+    }
+  }
+} catch {
+  WLog "ERROR configuring data disk: `$(`$_.Exception.Message)"
 }
 
 if (-not `$ip) {
@@ -443,7 +524,7 @@ $xmlContent = @"
   <name>Windows Hyper-V Virtual Kubelet</name>
   <description>Virtual Kubelet provider scheduling Windows Hyper-V VMs for Kubernetes Workspaces</description>
   <executable>$InstallDir\hyperv-vk.exe</executable>
-  <arguments>--nodename $NodeName --node-ip $NodeIP --port $ListenPort --kubeconfig $InstallDir\kubeconfig.yaml --cert $InstallDir\pki\kubelet.crt --key $InstallDir\pki\kubelet.key --ca $InstallDir\pki\ca.crt --client-auth $ClientAuth --kubelet-auth $KubeletAuth --template-vhdx $TemplateVhdx --pods-dir $PodsDir --vswitch $VSwitch --subnet-prefix $SubnetPrefix --gateway-ip $GatewayIP --dns-ip $DnsIP --ssh-key $SshPrivateKeyPath --ssh-user $GuestUser --gpu-partition $GpuPartition --gpu-low-mmio-gb $GpuLowMmioGB --gpu-high-mmio-gb $GpuHighMmioGB --sync-gpu-drivers</arguments>
+  <arguments>--nodename $NodeName --node-ip $NodeIP --port $ListenPort --kubeconfig $InstallDir\kubeconfig.yaml --cert $InstallDir\pki\kubelet.crt --key $InstallDir\pki\kubelet.key --ca $InstallDir\pki\ca.crt --client-auth $ClientAuth --kubelet-auth $KubeletAuth --template-vhdx $TemplateVhdx --pods-dir $PodsDir --data-disks-dir $DataDisksDir --data-disk-mode $DataDiskMode --default-data-disk-gb $DefaultDataDiskGB --vswitch $VSwitch --subnet-prefix $SubnetPrefix --gateway-ip $GatewayIP --dns-ip $DnsIP --ssh-key $SshPrivateKeyPath --ssh-user $GuestUser --gpu-partition $GpuPartition --gpu-low-mmio-gb $GpuLowMmioGB --gpu-high-mmio-gb $GpuHighMmioGB --sync-gpu-drivers</arguments>
   <logpath>$InstallDir\logs</logpath>
   <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>3</keepFiles></log>
   <onfailure action="restart" delay="5 sec" />

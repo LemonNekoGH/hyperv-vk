@@ -52,6 +52,70 @@ func TestBuildStartVMScript(t *testing.T) {
 			t.Errorf("start VM script missing expected snippet %q", want)
 		}
 	}
+	if !strings.Contains(script, "$dataDiskEnabled = $false") {
+		t.Errorf("expected data disk disabled by default in start VM script")
+	}
+}
+
+func TestBuildStartVMScriptWithDataDisk(t *testing.T) {
+	spec := VMSpec{
+		VMName:       "rc-pod-rc-dev-win-desktop",
+		VHDXPath:     `C:\ProgramData\hyperv-vk\pods\rc-dev-win-desktop.vhdx`,
+		TemplateVHDX: `C:\ProgramData\hyperv-vk\templates\win11-base.vhdx`,
+		VSwitch:      "hyperv-vk-vswitch",
+		IP:           "10.240.0.50",
+		GatewayIP:    "10.240.0.1",
+		DNSServerIP:  "10.240.0.2",
+		Hostname:     "win-desktop",
+		VCPUs:        4,
+		MemoryGB:     4,
+		MinMemoryGB:  2,
+		MaxMemoryGB:  6,
+		DataDisk: DataDiskConfig{
+			Enabled:   true,
+			Path:      `C:\ProgramData\hyperv-vk\data\rc-dev-win-desktop.vhdx`,
+			SizeGB:    40,
+			MountPath: `C:\home\agent`,
+		},
+	}
+
+	script := BuildStartVMScript(spec)
+
+	required := []string{
+		"$dataDiskEnabled = $true",
+		`$dataVhdx = 'C:\ProgramData\hyperv-vk\data\rc-dev-win-desktop.vhdx'`,
+		"$dataDiskSizeBytes = [uint64]40 * 1GB",
+		`$dataMountPath = 'C:\home\agent'`,
+		"New-VHD -Path $dataVhdx -SizeBytes $dataDiskSizeBytes -Dynamic",
+		"Add-VMHardDiskDrive -VMName $vmName -ControllerType SCSI -Path $dataVhdx",
+		"'RC_VM_DATA_DISK'",
+		"'RC_VM_DATA_MOUNT'",
+	}
+	for _, want := range required {
+		if !strings.Contains(script, want) {
+			t.Errorf("start VM script with data disk missing expected snippet %q", want)
+		}
+	}
+}
+
+func TestBuildDeleteVMScriptPreservesSecondaryDisks(t *testing.T) {
+	osVhdx := `C:\ProgramData\hyperv-vk\pods\rc-dev-win-desktop.vhdx`
+	script := BuildDeleteVMScript("rc-pod-rc-dev-win-desktop", osVhdx)
+
+	required := []string{
+		"Stop-VM -Name $vmName -TurnOff -Force",
+		"Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $vhdx } | Remove-VMHardDiskDrive -ErrorAction SilentlyContinue",
+		"Remove-VM -Name $vmName -Force",
+		"Remove-Item -Path $vhdx -Force",
+	}
+	for _, want := range required {
+		if !strings.Contains(script, want) {
+			t.Errorf("delete VM script missing expected snippet %q", want)
+		}
+	}
+	if strings.Contains(script, "dataVhdx") {
+		t.Errorf("delete VM script must never reference or delete dataVhdx")
+	}
 }
 
 func TestParseVMListOutput(t *testing.T) {
