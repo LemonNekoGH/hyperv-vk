@@ -21,9 +21,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/LemonNekoGH/windows-hyperv-kubelet/internal/guest"
-	"github.com/LemonNekoGH/windows-hyperv-kubelet/internal/hyperv"
-	"github.com/LemonNekoGH/windows-hyperv-kubelet/internal/provider"
+	"github.com/LemonNekoGH/hyperv-vk/internal/guest"
+	"github.com/LemonNekoGH/hyperv-vk/internal/hyperv"
+	"github.com/LemonNekoGH/hyperv-vk/internal/provider"
 )
 
 func main() {

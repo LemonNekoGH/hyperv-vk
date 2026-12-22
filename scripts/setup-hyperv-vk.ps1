@@ -58,7 +58,7 @@ function New-RandomPassword {
   return "Hv!9$out"
 }
 
-Write-SetupLog "=== Starting windows-hyperv-kubelet Setup (Node=$NodeName) ==="
+Write-SetupLog "=== Starting hyperv-vk Setup (Node=$NodeName) ==="
 
 $templateDoneMarker = "$TemplateVhdx.ready"
 if ($ForceRebuildTemplate -and (Test-Path $templateDoneMarker)) {

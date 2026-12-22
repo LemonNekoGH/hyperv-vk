@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/LemonNekoGH/windows-hyperv-kubelet/internal/hyperv"
+	"github.com/LemonNekoGH/hyperv-vk/internal/hyperv"
 )
 
 type fakeVMManager struct {

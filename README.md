@@ -1,4 +1,4 @@
-# windows-hyperv-kubelet (`hyperv-vk`)
+# hyperv-vk
 
 A Kubernetes [Virtual Kubelet](https://virtual-kubelet.io/) provider that presents a Windows Hyper-V host as a Kubernetes Node and schedules each `kubernetes.io/os: windows` Pod 1:1 onto an isolated Generation 2 Windows desktop virtual machine.
 

@@ -1,4 +1,4 @@
-module github.com/LemonNekoGH/windows-hyperv-kubelet
+module github.com/LemonNekoGH/hyperv-vk
 
 go 1.26.4
 

@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	statsv1alpha1 "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
 
-	"github.com/LemonNekoGH/windows-hyperv-kubelet/internal/hyperv"
+	"github.com/LemonNekoGH/hyperv-vk/internal/hyperv"
 )
 
 // VMManager is the Hyper-V host interface consumed by Provider.
