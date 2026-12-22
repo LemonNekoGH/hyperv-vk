@@ -26,10 +26,17 @@ import (
 	"github.com/LemonNekoGH/hyperv-vk/internal/provider"
 )
 
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 func main() {
 	defaultNode := defaultNodeName()
 
 	var cfg provider.Config
+	var showVersion bool
 	var kubeconfigPath string
 	var certPath, keyPath, caPath string
 	var sshKeyPath string
@@ -78,9 +85,15 @@ func main() {
 	flag.BoolVar(&cfg.GCOrphanVMs, "gc-orphan-vms", true, "Clean up orphan Hyper-V VMs and differencing VHDXs on startup reconciliation")
 	flag.DurationVar(&monitorInterval, "vm-monitor-interval", 30*time.Second, "Interval for checking Hyper-V VM health (0 disables)")
 
+	flag.BoolVar(&showVersion, "version", false, "Print version information and exit")
 	flag.StringVar(&taintKey, "taint-key", "virtual-kubelet.io/provider", "Node taint key")
 	flag.StringVar(&taintValue, "taint-value", "hyperv", "Node taint value")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Printf("hyperv-vk %s (commit=%s, date=%s)\n", version, commit, date)
+		return
+	}
 
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
@@ -194,8 +207,8 @@ func main() {
 	}
 
 	log.Printf(
-		"Starting hyperv-vk node=%s ip=%s port=%d template=%s gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v client-auth=%s kubelet-auth=%s",
-		cfg.NodeName, cfg.NodeIP, cfg.ListenPort, cfg.TemplateVHDX,
+		"Starting hyperv-vk version=%s node=%s ip=%s port=%d template=%s gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v client-auth=%s kubelet-auth=%s",
+		version, cfg.NodeName, cfg.NodeIP, cfg.ListenPort, cfg.TemplateVHDX,
 		cfg.GPUPartition, cfg.GPULowMMIOGB, cfg.GPUHighMMIOGB, cfg.SyncGPUDrivers,
 		clientAuthMode, kubeletAuthMode,
 	)
