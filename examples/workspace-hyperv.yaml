@@ -1,0 +1,28 @@
+apiVersion: workspaces.rc.ayaka.io/v1alpha1
+kind: Workspace
+metadata:
+  name: win-desktop
+  namespace: rc-dev
+spec:
+  desiredState: Running
+  image: hyperv/win11:base
+  imagePullPolicy: IfNotPresent
+  os: windows
+  nodeSelector:
+    virtual-kubelet.io/provider: hyperv
+  tolerations:
+    - effect: NoSchedule
+      key: virtual-kubelet.io/provider
+      operator: Equal
+      value: hyperv
+  resources:
+    requests:
+      cpu: "4"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  retentionPolicy: Retain
+  idleTimeout: 0s
+  maxRunDuration: 0s
+  deleteAfterSuspended: 0s

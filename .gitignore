@@ -1,0 +1,8 @@
+bin/
+*.exe
+*.exe.gz
+*.vhdx
+*.crt
+*.key
+*.yaml.local
+.DS_Store

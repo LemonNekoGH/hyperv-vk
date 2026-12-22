@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: win-desktop-demo
+  namespace: rc-dev
+  annotations:
+    hyperv.rc.ayaka.io/gpu-partition: "auto"
+    hyperv.rc.ayaka.io/gpu-low-mmio-gb: "1"
+    hyperv.rc.ayaka.io/gpu-high-mmio-gb: "8"
+spec:
+  nodeSelector:
+    kubernetes.io/os: windows
+    virtual-kubelet.io/provider: hyperv
+  tolerations:
+    - key: virtual-kubelet.io/provider
+      operator: Equal
+      value: hyperv
+      effect: NoSchedule
+  containers:
+    - name: rc-kube
+      image: hyperv/win11:base
+      command:
+        - rc-kube.exe
+        - serve
+        - --socket
+        - \\.\pipe\rc-kube
+        - --state-dir
+        - C:\home\agent\.rc\processes
+      readinessProbe:
+        exec:
+          command:
+            - rc-kube.exe
+            - health
+            - --socket
+            - \\.\pipe\rc-kube
+      resources:
+        requests:
+          cpu: "4"
+          memory: 4Gi
+        limits:
+          cpu: "4"
+          memory: 8Gi
