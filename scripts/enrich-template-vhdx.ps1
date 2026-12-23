@@ -188,7 +188,18 @@ function Expand-ArchiveClean([string]$ZipPath, [string]$DestDir) {
     Remove-Item -Path $DestDir -Recurse -Force
   }
   New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-  Expand-Archive -Path $ZipPath -DestinationPath $DestDir -Force
+
+  # Prefer Windows built-in bsdtar (fast and avoids PS 5.1 / PS 7 Expand-Archive module overload conflicts).
+  $tarExe = Get-Command 'tar.exe' -ErrorAction SilentlyContinue
+  if ($tarExe) {
+    & $tarExe.Source -xf $ZipPath -C $DestDir
+    if ($LASTEXITCODE -eq 0) { return }
+    Remove-Item -Path $DestDir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
+  }
+
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestDir)
 }
 
 function Copy-DirectoryMirror([string]$SourceDir, [string]$DestDir, [string]$Label) {
