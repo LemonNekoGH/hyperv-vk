@@ -122,10 +122,10 @@ func (c Config) WithDefaults() Config {
 		c.GPUPartition = "auto"
 	}
 	if c.GPULowMMIOGB <= 0 {
-		c.GPULowMMIOGB = 1
+		c.GPULowMMIOGB = 3
 	}
 	if c.GPUHighMMIOGB <= 0 {
-		c.GPUHighMMIOGB = 8
+		c.GPUHighMMIOGB = 32
 	}
 	if c.DataDiskMode == "" {
 		c.DataDiskMode = "off"

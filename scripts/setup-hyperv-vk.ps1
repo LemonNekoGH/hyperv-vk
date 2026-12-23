@@ -32,8 +32,15 @@ param(
   [int]$TemplateSizeGB = 40,
   [int]$WimIndex = 1,
   [string]$GpuPartition = 'auto',
-  [int]$GpuLowMmioGB = 1,
-  [int]$GpuHighMmioGB = 8,
+  # 12GB+ discrete GPUs (e.g. RTX 4070) require 3GB low / 32GB high MMIO apertures; 8GB high MMIO can hang UEFI boot.
+  [int]$GpuLowMmioGB = 3,
+  [int]$GpuHighMmioGB = 32,
+  [string]$ToolsCacheDir = 'C:\ProgramData\hyperv-vk\downloads\tools',
+  [string]$FfmpegSource = '',
+  [string]$NodeSource = '',
+  [string]$PwshSource = '',
+  [string]$AuvSource = '',
+  [switch]$SkipVerificationTools,
   [string]$ClientAuth = 'require-and-verify',
   [string]$KubeletAuth = 'webhook',
   [string]$ServiceName = 'hyperv-vk',
@@ -369,6 +376,23 @@ Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False -ErrorActio
 New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization' -Force | Out-Null
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization' -Name 'NoLockScreen' -Type DWord -Value 1
 
+# Suppress Defender scans on test paths, SmartScreen prompts, and Toast/first-run popups
+try {
+  Add-MpPreference -ExclusionPath @('C:\rc', 'C:\home', 'C:\Users\$GuestUser', 'C:\Windows\Temp', 'C:\ProgramData\hyperv-vk') -ErrorAction SilentlyContinue
+} catch {}
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Name 'EnableSmartScreen' -Type DWord -Value 0
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Value 'Off' -ErrorAction SilentlyContinue
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'DisableNotificationCenter' -Type DWord -Value 1
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications' -Name 'NoToastApplicationNotification' -Type DWord -Value 1
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableWindowsConsumerFeatures' -Type DWord -Value 1
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableSoftLanding' -Type DWord -Value 1
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name 'DisablePrivacyExperience' -Type DWord -Value 1
+
 `$wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty -Path `$wl -Name 'AutoAdminLogon' -Value '1'
 Set-ItemProperty -Path `$wl -Name 'DefaultUserName' -Value '$GuestUser'
@@ -494,6 +518,30 @@ Set-Content -Path 'C:\rc\bootstrap\template-ready.txt' -Value (Get-Date -Format 
   if (-not $sealed) { throw "Timed out waiting for $prepVmName to finish OOBE and shut down" }
 
   Remove-VM -Name $prepVmName -Force
+
+  if (-not $SkipVerificationTools) {
+    $enrichScript = Join-Path $PSScriptRoot 'enrich-template-vhdx.ps1'
+    if (-not (Test-Path $enrichScript)) {
+      $enrichScript = Join-Path $InstallDir 'scripts\enrich-template-vhdx.ps1'
+    }
+    if (-not (Test-Path $enrichScript)) {
+      throw "Missing enrich-template-vhdx.ps1 (expected next to setup-hyperv-vk.ps1 or under $InstallDir\scripts). Pass -SkipVerificationTools to build a minimal base VHDX."
+    }
+    Write-SetupLog "Injecting verification tools and offline popup-free sandbox policies via $enrichScript..."
+    $enrichParams = @{
+      TemplateVhdx  = $TemplateVhdx
+      GuestUser     = $GuestUser
+      ToolsCacheDir = $ToolsCacheDir
+      InPlace       = $true
+      LogFile       = $logFile
+    }
+    if ($FfmpegSource) { $enrichParams.FfmpegSource = $FfmpegSource }
+    if ($NodeSource)   { $enrichParams.NodeSource   = $NodeSource }
+    if ($PwshSource)   { $enrichParams.PwshSource   = $PwshSource }
+    if ($AuvSource)    { $enrichParams.AuvSource    = $AuvSource }
+    & $enrichScript @enrichParams
+  }
+
   Set-ItemProperty -Path $TemplateVhdx -Name IsReadOnly -Value $true
   Set-Content -Path $templateDoneMarker -Value (Get-Date -Format 'o')
   Write-SetupLog "TEMPLATE_SEALED_OK: $TemplateVhdx"

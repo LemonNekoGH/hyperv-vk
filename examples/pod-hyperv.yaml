@@ -5,8 +5,8 @@ metadata:
   namespace: rc-dev
   annotations:
     hyperv.rc.ayaka.io/gpu-partition: "auto"
-    hyperv.rc.ayaka.io/gpu-low-mmio-gb: "1"
-    hyperv.rc.ayaka.io/gpu-high-mmio-gb: "8"
+    hyperv.rc.ayaka.io/gpu-low-mmio-gb: "3"
+    hyperv.rc.ayaka.io/gpu-high-mmio-gb: "32"
     hyperv.rc.ayaka.io/data-disk: "on"
     hyperv.rc.ayaka.io/data-disk-size-gb: "20"
 spec:

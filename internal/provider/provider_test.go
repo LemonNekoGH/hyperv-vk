@@ -102,8 +102,8 @@ func newTestConfig(t *testing.T) Config {
 		GatewayIP:         "10.240.0.1",
 		DNSServerIP:       "10.240.0.2",
 		GPUPartition:      "auto",
-		GPULowMMIOGB:      1,
-		GPUHighMMIOGB:     8,
+		GPULowMMIOGB:      3,
+		GPUHighMMIOGB:     32,
 		SyncGPUDrivers:    true,
 		GCOrphanVMs:       true,
 	}.WithDefaults()
@@ -117,7 +117,7 @@ func TestResolveGPUConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.Mode != "auto" || got.LowMMIOGB != 1 || got.HighMMIOGB != 8 || !got.SyncDrivers || got.InstancePath != "" {
+		if got.Mode != "auto" || got.LowMMIOGB != 3 || got.HighMMIOGB != 32 || !got.SyncDrivers || got.InstancePath != "" {
 			t.Fatalf("unexpected defaults: %+v", got)
 		}
 	})

@@ -109,11 +109,11 @@ func BuildStartVMScript(spec VMSpec) string {
 	}
 	lowMMIOGB := spec.GPU.LowMMIOGB
 	if lowMMIOGB <= 0 {
-		lowMMIOGB = 1
+		lowMMIOGB = 3
 	}
 	highMMIOGB := spec.GPU.HighMMIOGB
 	if highMMIOGB <= 0 {
-		highMMIOGB = 8
+		highMMIOGB = 32
 	}
 	minMemGB := spec.MinMemoryGB
 	if minMemGB <= 0 {

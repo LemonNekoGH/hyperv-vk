@@ -43,6 +43,7 @@ archives:
       - LICENSE
       - README.md
       - scripts/setup-hyperv-vk.ps1
+      - scripts/enrich-template-vhdx.ps1
       - scripts/swap-service.ps1
 
 checksum:
