@@ -22,8 +22,8 @@ func TestBuildStartVMScript(t *testing.T) {
 		MaxMemoryGB:  6,
 		GPU: GPUConfig{
 			Mode:        "auto",
-			LowMMIOGB:   1,
-			HighMMIOGB:  8,
+			LowMMIOGB:   3,
+			HighMMIOGB:  32,
 			SyncDrivers: true,
 		},
 	}
@@ -32,8 +32,8 @@ func TestBuildStartVMScript(t *testing.T) {
 
 	required := []string{
 		"$gpuMode = 'auto'",
-		"$gpuLowMmioGB = 1",
-		"$gpuHighMmioGB = 8",
+		"$gpuLowMmioGB = 3",
+		"$gpuHighMmioGB = 32",
 		"$syncGpuDrivers = $true",
 		"Get-VMHostPartitionableGpu",
 		"Add-VMGpuPartitionAdapter",

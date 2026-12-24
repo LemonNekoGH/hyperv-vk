@@ -35,8 +35,8 @@ By default, `hyperv-vk` registers the node with:
 | --- | --- | --- | --- |
 | `hyperv.rc.ayaka.io/gpu-partition` | `auto`, `on`, `off` | node `--gpu-partition` (`auto`) | Enable, require, or disable Hyper-V GPU-P for this Pod |
 | `hyperv.rc.ayaka.io/gpu-instance-path` | Host GPU path | auto-detect | Explicit partitionable GPU instance path |
-| `hyperv.rc.ayaka.io/gpu-low-mmio-gb` | integer `1`–`4` | `1` | `LowMemoryMappedIoSpace` in GB |
-| `hyperv.rc.ayaka.io/gpu-high-mmio-gb` | integer `1`–`64` | `8` | `HighMemoryMappedIoSpace` in GB |
+| `hyperv.rc.ayaka.io/gpu-low-mmio-gb` | integer `1`–`4` | `3` | `LowMemoryMappedIoSpace` in GB (`3` recommended for 12GB+ GPUs such as RTX 4070) |
+| `hyperv.rc.ayaka.io/gpu-high-mmio-gb` | integer `1`–`64` | `32` | `HighMemoryMappedIoSpace` in GB (`32` recommended for 12GB+ GPUs; `8` can hang UEFI boot) |
 | `hyperv.rc.ayaka.io/sync-gpu-drivers` | `true` / `false` | `true` | Offline sync of host `HostDriverStore` / `nv*.dll` / VC++ DLLs into fresh differencing VHDX |
 | `hyperv.rc.ayaka.io/data-disk` | `on`, `off`, or explicit disk name | node `--data-disk-mode` (`off`) | Attach a persistent dynamic data VHDX mounted to `C:\home\agent` |
 | `hyperv.rc.ayaka.io/data-disk-size-gb` | integer `1`–`4096` | node `--default-data-disk-gb` (`20`) | Maximum dynamic VHDX size in GB when creating a new data disk |
@@ -63,7 +63,7 @@ make build-windows
 - `bin/hyperv-vk.exe` (host Virtual Kubelet provider; supports `--version`)
 - `bin/rc-vm-exec.exe` (guest exact-argv helper staged into `C:\rc\bin\`)
 
-Tagged releases (`v*`) are built automatically via GoReleaser (`.goreleaser.yml` and `.github/workflows/release.yml`), publishing a `windows/amd64` `.zip` archive (containing `hyperv-vk.exe`, `rc-vm-exec.exe`, `scripts/setup-hyperv-vk.ps1`, and `scripts/swap-service.ps1`) along with `checksums.txt`.
+Tagged releases (`v*`) are built automatically via GoReleaser (`.goreleaser.yml` and `.github/workflows/release.yml`), publishing a `windows/amd64` `.zip` archive (containing `hyperv-vk.exe`, `rc-vm-exec.exe`, `scripts/setup-hyperv-vk.ps1`, `scripts/enrich-template-vhdx.ps1`, and `scripts/swap-service.ps1`) along with `checksums.txt`.
 
 ## Host Provisioning (Windows Hyper-V)
 
@@ -77,6 +77,24 @@ Run an elevated PowerShell session on the Hyper-V host with your Windows ISO, `O
   -SubnetPrefix "<ipv4-prefix>" `
   -GatewayIP "<gateway-ip>" `
   -DnsIP "<dns-ip>"
+```
+
+By default, `setup-hyperv-vk.ps1` calls `scripts/enrich-template-vhdx.ps1 -InPlace` right before sealing the read-only template VHDX so every new differencing Pod inherits pre-installed verification tools (`ffmpeg`/`ffprobe` full build, Node.js LTS, PowerShell 7, `auv`, built-in `curl.exe`, VC++ 2015–2022 x64 DLLs) under `C:\rc\tools\...` + `C:\rc\bin` on `PATH` and popup-free sandbox policies (Firewall disabled across all profiles, Defender path exclusions, SmartScreen & Toast notifications disabled, UAC `EnableLUA=0`, `NoLockScreen`, `AutoAdminLogon`). Pass `-SkipVerificationTools` to build a minimal base VHDX.
+
+### Offline / Incremental Golden VHDX Upgrades
+
+To inject or upgrade verification tools and popup-free policies on an existing sealed template VHDX without re-running DISM + OOBE, run `scripts/enrich-template-vhdx.ps1` in an elevated PowerShell session:
+
+```powershell
+# Stages onto a copy, injects tools & offline registry policies, verifies no VM references the template,
+# backs up the previous VHDX, and atomically promotes the new read-only template:
+.\scripts\enrich-template-vhdx.ps1 `
+  -TemplateVhdx 'C:\rc-vm\win11-ltsc-template.vhdx' `
+  -PodsDir 'C:\rc-vm\pods'
+
+# Or prepare the staging VHDX while live VMs are still running, then promote later:
+.\scripts\enrich-template-vhdx.ps1 -TemplateVhdx 'C:\rc-vm\win11-ltsc-template.vhdx' -StagingOnly
+.\scripts\enrich-template-vhdx.ps1 -TemplateVhdx 'C:\rc-vm\win11-ltsc-template.vhdx' -PodsDir 'C:\rc-vm\pods' -SwapFromStaging
 ```
 
 ## Security Notes

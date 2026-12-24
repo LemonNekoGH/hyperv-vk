@@ -82,8 +82,8 @@ func main() {
 
 	flag.StringVar(&cfg.GPUPartition, "gpu-partition", "auto", "Hyper-V GPU-P mode: auto, on, or off")
 	flag.StringVar(&cfg.GPUInstancePath, "gpu-instance-path", "", "Optional explicit Hyper-V partitionable GPU instance path")
-	flag.IntVar(&cfg.GPULowMMIOGB, "gpu-low-mmio-gb", 1, "LowMemoryMappedIoSpace in GB when GPU-P is enabled")
-	flag.IntVar(&cfg.GPUHighMMIOGB, "gpu-high-mmio-gb", 8, "HighMemoryMappedIoSpace in GB when GPU-P is enabled")
+	flag.IntVar(&cfg.GPULowMMIOGB, "gpu-low-mmio-gb", 3, "LowMemoryMappedIoSpace in GB when GPU-P is enabled (3GB recommended for 12GB+ GPUs)")
+	flag.IntVar(&cfg.GPUHighMMIOGB, "gpu-high-mmio-gb", 32, "HighMemoryMappedIoSpace in GB when GPU-P is enabled (32GB recommended for 12GB+ GPUs; 8GB can hang UEFI boot)")
 	flag.BoolVar(&cfg.SyncGPUDrivers, "sync-gpu-drivers", true, "Sync host GPU HostDriverStore, nv*.dll, and VC++ runtime DLLs into new pod VHDX when missing")
 	flag.BoolVar(&cfg.GCOrphanVMs, "gc-orphan-vms", true, "Clean up orphan Hyper-V VMs and differencing VHDXs on startup reconciliation")
 	flag.DurationVar(&monitorInterval, "vm-monitor-interval", 30*time.Second, "Interval for checking Hyper-V VM health (0 disables)")
