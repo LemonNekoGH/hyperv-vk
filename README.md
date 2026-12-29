@@ -12,6 +12,7 @@ Designed as the Windows counterpart to [`agoda-com/macOS-vz-kubelet`](https://gi
 - **Interactive Desktop Session 1 supervision**: Launches the Pod's main process (default `rc-kube.exe serve`) through Windows Task Scheduler (`-LogonType Interactive`, `-AtLogOn`, unlimited runtime, automatic restart) inside the auto-logged-in user's Interactive Session 1 so DWM/DXGI desktop capture and GUI child processes work natively and survive guest reboots.
 - **Exact-argv Kubelet `exec`, `logs`, and `port-forward`**: Executes commands inside the guest over SSH via `rc-vm-exec.exe` using Base64-encoded JSON `argv` (avoiding shell quoting corruption) with TTY resize and exact exit-code propagation.
 - **Optional Hyper-V GPU Partitioning (GPU-P)**: Automatically detects host partitionable GPUs (`Get-VMHostPartitionableGpu`), attaches `Add-VMGpuPartitionAdapter`, configures MMIO apertures + `GuestControlledCacheTypes` (write-combining), and dynamically syncs host `HostDriverStore`, vendor `nv*.dll`, and VC++ x64 runtime DLLs into new differencing VHDXs when missing.
+- **Optional Hyper-V virtual TPM 2.0 (vTPM)**: When `--enable-tpm` (or Pod annotation `hyperv.rc.ayaka.io/tpm: "true"`) is enabled, attaches a local key protector (`Set-VMKeyProtector -NewLocalKeyProtector`) and enables a Gen2 virtual TPM 2.0 (`Enable-VMTPM`) so guest workloads can use `MS_PLATFORM_CRYPTO_PROVIDER` / CNG hardware-backed keys inside isolated VMs.
 - **Startup reconciliation & health monitoring**: Reconciles persisted Pod states and host Hyper-V VMs against Kubernetes on startup, cleans up orphan VMs/VHDXs, and marks Pods `Failed` (`VMStopped`) if their underlying VM unexpectedly powers off.
 
 ## Node Labels & Taint
@@ -25,6 +26,7 @@ By default, `hyperv-vk` registers the node with:
   - `virtual-kubelet.io/provider=hyperv`
   - `hyperv.rc.ayaka.io/gpu-partition=<auto|on|off>`
   - `hyperv.rc.ayaka.io/data-disk-mode=<off|auto|on>`
+  - `hyperv.rc.ayaka.io/tpm=<true|false>`
   - `node.kubernetes.io/exclude-from-external-load-balancers=true`
 - Taint:
   - `virtual-kubelet.io/provider=hyperv:NoSchedule`
@@ -40,6 +42,7 @@ By default, `hyperv-vk` registers the node with:
 | `hyperv.rc.ayaka.io/sync-gpu-drivers` | `true` / `false` | `true` | Offline sync of host `HostDriverStore` / `nv*.dll` / VC++ DLLs into fresh differencing VHDX |
 | `hyperv.rc.ayaka.io/data-disk` | `on`, `off`, or explicit disk name | node `--data-disk-mode` (`off`) | Attach a persistent dynamic data VHDX mounted to `C:\home\agent` |
 | `hyperv.rc.ayaka.io/data-disk-size-gb` | integer `1`–`4096` | node `--default-data-disk-gb` (`20`) | Maximum dynamic VHDX size in GB when creating a new data disk |
+| `hyperv.rc.ayaka.io/tpm` | `true` / `false` (`on` / `off`) | node `--enable-tpm` (`false`) | Enable or disable Hyper-V virtual TPM 2.0 (vTPM) for this Pod |
 
 ### Persistent Data Disk Modes & Naming
 

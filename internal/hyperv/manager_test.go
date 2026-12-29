@@ -52,8 +52,45 @@ func TestBuildStartVMScript(t *testing.T) {
 			t.Errorf("start VM script missing expected snippet %q", want)
 		}
 	}
+	if !strings.Contains(script, "$enableTpm = $false") {
+		t.Errorf("expected vTPM disabled by default in start VM script")
+	}
 	if !strings.Contains(script, "$dataDiskEnabled = $false") {
 		t.Errorf("expected data disk disabled by default in start VM script")
+	}
+}
+
+func TestBuildStartVMScriptWithTPM(t *testing.T) {
+	spec := VMSpec{
+		VMName:       "rc-pod-rc-dev-win-desktop",
+		VHDXPath:     `C:\ProgramData\hyperv-vk\pods\rc-dev-win-desktop.vhdx`,
+		TemplateVHDX: `C:\ProgramData\hyperv-vk\templates\win11-base.vhdx`,
+		VSwitch:      "hyperv-vk-vswitch",
+		IP:           "10.240.0.50",
+		GatewayIP:    "10.240.0.1",
+		DNSServerIP:  "10.240.0.2",
+		Hostname:     "win-desktop",
+		VCPUs:        4,
+		MemoryGB:     4,
+		MinMemoryGB:  2,
+		MaxMemoryGB:  6,
+		EnableTPM:    true,
+	}
+
+	script := BuildStartVMScript(spec)
+
+	required := []string{
+		"$enableTpm = $true",
+		"$vmSec = Get-VMSecurity -VMName $vmName",
+		"if (-not $vmSec.TpmEnabled)",
+		"Set-VMKeyProtector -VMName $vmName -NewLocalKeyProtector",
+		"Enable-VMTPM -VMName $vmName",
+		`Write-Host "VTPM_ENABLED $vmName"`,
+	}
+	for _, want := range required {
+		if !strings.Contains(script, want) {
+			t.Errorf("start VM script with TPM missing expected snippet %q", want)
+		}
 	}
 }
 

@@ -27,11 +27,15 @@ const (
 	AnnotationDataDisk = "hyperv.rc.ayaka.io/data-disk"
 	// AnnotationDataDiskSizeGB overrides the dynamic data VHDX maximum size in GB (range 1..4096).
 	AnnotationDataDiskSizeGB = "hyperv.rc.ayaka.io/data-disk-size-gb"
+	// AnnotationTPM overrides Hyper-V virtual TPM 2.0 (vTPM) enablement per Pod ("true"/"on" or "false"/"off").
+	AnnotationTPM = "hyperv.rc.ayaka.io/tpm"
 
 	// LabelGPUPartition advertises the node's default GPU-P mode.
 	LabelGPUPartition = "hyperv.rc.ayaka.io/gpu-partition"
 	// LabelDataDiskMode advertises the node's default persistent data disk mode.
 	LabelDataDiskMode = "hyperv.rc.ayaka.io/data-disk-mode"
+	// LabelTPM advertises whether Hyper-V vTPM 2.0 is enabled by default on this node.
+	LabelTPM = "hyperv.rc.ayaka.io/tpm"
 	// LabelWorkspace identifies the owning rc Workspace for stable data disk naming across Pod recreations.
 	LabelWorkspace = "workspaces.rc.ayaka.io/workspace"
 )
@@ -68,6 +72,7 @@ type Config struct {
 	GPULowMMIOGB    int
 	GPUHighMMIOGB   int
 	SyncGPUDrivers  bool
+	EnableTPM       bool
 	GCOrphanVMs     bool
 	SSHWaitTimeout  time.Duration
 	HealthTimeout   time.Duration
@@ -216,6 +221,25 @@ func NormalizeGPUMode(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported gpu-partition mode %q (expected auto, on, or off)", raw)
 	}
+}
+
+// ResolveTPMConfig resolves effective Hyper-V vTPM enablement from node defaults and Pod annotations.
+func (c Config) ResolveTPMConfig(pod *corev1.Pod) (bool, error) {
+	enabled := c.EnableTPM
+	if pod == nil || len(pod.Annotations) == 0 {
+		return enabled, nil
+	}
+	if v, ok := pod.Annotations[AnnotationTPM]; ok && strings.TrimSpace(v) != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "on", "true", "yes", "1", "enabled":
+			return true, nil
+		case "off", "false", "no", "0", "disabled":
+			return false, nil
+		default:
+			return false, fmt.Errorf("annotation %s=%q must be a boolean (true/on or false/off)", AnnotationTPM, v)
+		}
+	}
+	return enabled, nil
 }
 
 // ResolveGPUConfig resolves effective GPU-P settings from node defaults and Pod annotations.

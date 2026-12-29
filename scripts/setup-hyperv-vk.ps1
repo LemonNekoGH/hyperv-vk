@@ -35,6 +35,7 @@ param(
   # 12GB+ discrete GPUs (e.g. RTX 4070) require 3GB low / 32GB high MMIO apertures; 8GB high MMIO can hang UEFI boot.
   [int]$GpuLowMmioGB = 3,
   [int]$GpuHighMmioGB = 32,
+  [switch]$EnableTpm,
   [string]$ToolsCacheDir = 'C:\ProgramData\hyperv-vk\downloads\tools',
   [string]$FfmpegSource = '',
   [string]$NodeSource = '',
@@ -566,13 +567,14 @@ if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
 }
 
 Copy-Item $WinSwExe $svcExe -Force
+$tpmFlag = if ($EnableTpm) { ' --enable-tpm' } else { '' }
 $xmlContent = @"
 <service>
   <id>$ServiceName</id>
   <name>Windows Hyper-V Virtual Kubelet</name>
   <description>Virtual Kubelet provider scheduling Windows Hyper-V VMs for Kubernetes Workspaces</description>
   <executable>$InstallDir\hyperv-vk.exe</executable>
-  <arguments>--nodename $NodeName --node-ip $NodeIP --port $ListenPort --kubeconfig $InstallDir\kubeconfig.yaml --cert $InstallDir\pki\kubelet.crt --key $InstallDir\pki\kubelet.key --ca $InstallDir\pki\ca.crt --client-auth $ClientAuth --kubelet-auth $KubeletAuth --template-vhdx $TemplateVhdx --pods-dir $PodsDir --data-disks-dir $DataDisksDir --data-disk-mode $DataDiskMode --default-data-disk-gb $DefaultDataDiskGB --vswitch $VSwitch --subnet-prefix $SubnetPrefix --gateway-ip $GatewayIP --dns-ip $DnsIP --ssh-key $SshPrivateKeyPath --ssh-user $GuestUser --gpu-partition $GpuPartition --gpu-low-mmio-gb $GpuLowMmioGB --gpu-high-mmio-gb $GpuHighMmioGB --sync-gpu-drivers</arguments>
+  <arguments>--nodename $NodeName --node-ip $NodeIP --port $ListenPort --kubeconfig $InstallDir\kubeconfig.yaml --cert $InstallDir\pki\kubelet.crt --key $InstallDir\pki\kubelet.key --ca $InstallDir\pki\ca.crt --client-auth $ClientAuth --kubelet-auth $KubeletAuth --template-vhdx $TemplateVhdx --pods-dir $PodsDir --data-disks-dir $DataDisksDir --data-disk-mode $DataDiskMode --default-data-disk-gb $DefaultDataDiskGB --vswitch $VSwitch --subnet-prefix $SubnetPrefix --gateway-ip $GatewayIP --dns-ip $DnsIP --ssh-key $SshPrivateKeyPath --ssh-user $GuestUser --gpu-partition $GpuPartition --gpu-low-mmio-gb $GpuLowMmioGB --gpu-high-mmio-gb $GpuHighMmioGB --sync-gpu-drivers$tpmFlag</arguments>
   <logpath>$InstallDir\logs</logpath>
   <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>3</keepFiles></log>
   <onfailure action="restart" delay="5 sec" />
