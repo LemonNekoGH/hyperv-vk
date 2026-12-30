@@ -260,6 +260,7 @@ func (p *Provider) ConfigureNode(n *corev1.Node) {
 	if mode, err := NormalizeDataDiskMode(p.cfg.DataDiskMode); err == nil {
 		n.Labels[LabelDataDiskMode] = mode
 	}
+	n.Labels[LabelTPM] = fmt.Sprintf("%t", p.cfg.EnableTPM)
 	n.Labels[corev1.LabelNodeExcludeBalancers] = "true"
 
 	capacity := corev1.ResourceList{
@@ -451,6 +452,13 @@ func (p *Provider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 		return err
 	}
 
+	enableTPM, err := p.cfg.ResolveTPMConfig(pod)
+	if err != nil {
+		log.Printf("[CreatePod] %s invalid vTPM configuration: %v", key, err)
+		p.setPodFailed(st, err)
+		return err
+	}
+
 	dataDiskCfg, err := p.cfg.ResolveDataDiskConfig(pod)
 	if err != nil {
 		log.Printf("[CreatePod] %s invalid data disk configuration: %v", key, err)
@@ -480,6 +488,7 @@ func (p *Provider) CreatePod(ctx context.Context, pod *corev1.Pod) error {
 		MemoryGB:     memGB,
 		MinMemoryGB:  p.cfg.MinMemoryGB,
 		MaxMemoryGB:  maxMemGB,
+		EnableTPM:    enableTPM,
 		GPU:          gpuCfg,
 		DataDisk:     dataDiskCfg,
 	}

@@ -41,6 +41,7 @@ type VMSpec struct {
 	MemoryGB     int
 	MinMemoryGB  int
 	MaxMemoryGB  int
+	EnableTPM    bool
 	GPU          GPUConfig
 	DataDisk     DataDiskConfig
 }
@@ -122,6 +123,10 @@ func BuildStartVMScript(spec VMSpec) string {
 	if minMemGB > spec.MemoryGB && spec.MemoryGB > 0 {
 		minMemGB = spec.MemoryGB
 	}
+	enableTPMFlag := "$false"
+	if spec.EnableTPM {
+		enableTPMFlag = "$true"
+	}
 	syncDriversFlag := "$false"
 	if spec.GPU.SyncDrivers {
 		syncDriversFlag = "$true"
@@ -153,6 +158,7 @@ $vcpus = %d
 $memBytes = [int64]%d * 1GB
 $minMemBytes = [int64]%d * 1GB
 $maxMemBytes = [int64]%d * 1GB
+$enableTpm = %s
 $gpuMode = '%s'
 $gpuInstancePath = '%s'
 $gpuLowMmioGB = %d
@@ -180,8 +186,18 @@ if (-not $vm) {
   Enable-VMIntegrationService -VMName $vmName -Name 'Key-Value Pair Exchange','Guest Service Interface','Heartbeat','Shutdown' -ErrorAction SilentlyContinue | Out-Null
 }
 
-# Configure Hyper-V GPU-P (partitionable GPU + MMIO apertures + GuestControlledCacheTypes for Write-Combining)
+# Configure Hyper-V virtual TPM 2.0 (vTPM) when enabled (requires local key protector on Gen2 VM)
 $vm = Get-VM -Name $vmName
+if ($enableTpm -and $vm.State -eq 'Off') {
+  $vmSec = Get-VMSecurity -VMName $vmName
+  if (-not $vmSec.TpmEnabled) {
+    Set-VMKeyProtector -VMName $vmName -NewLocalKeyProtector | Out-Null
+    Enable-VMTPM -VMName $vmName | Out-Null
+    Write-Host "VTPM_ENABLED $vmName"
+  }
+}
+
+# Configure Hyper-V GPU-P (partitionable GPU + MMIO apertures + GuestControlledCacheTypes for Write-Combining)
 if ($gpuMode -ne 'off' -and $vm.State -eq 'Off') {
   $gpus = @(Get-VMHostPartitionableGpu -ErrorAction SilentlyContinue)
   $selectedGpuPath = ''
@@ -371,6 +387,7 @@ Write-Host "VM_STARTED $vmName IP=$ip"
 		spec.MemoryGB,
 		minMemGB,
 		spec.MaxMemoryGB,
+		enableTPMFlag,
 		EscapePS(gpuMode),
 		EscapePS(spec.GPU.InstancePath),
 		lowMMIOGB,

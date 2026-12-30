@@ -85,6 +85,7 @@ func main() {
 	flag.IntVar(&cfg.GPULowMMIOGB, "gpu-low-mmio-gb", 3, "LowMemoryMappedIoSpace in GB when GPU-P is enabled (3GB recommended for 12GB+ GPUs)")
 	flag.IntVar(&cfg.GPUHighMMIOGB, "gpu-high-mmio-gb", 32, "HighMemoryMappedIoSpace in GB when GPU-P is enabled (32GB recommended for 12GB+ GPUs; 8GB can hang UEFI boot)")
 	flag.BoolVar(&cfg.SyncGPUDrivers, "sync-gpu-drivers", true, "Sync host GPU HostDriverStore, nv*.dll, and VC++ runtime DLLs into new pod VHDX when missing")
+	flag.BoolVar(&cfg.EnableTPM, "enable-tpm", false, "Enable Hyper-V virtual TPM 2.0 (vTPM) for Generation 2 VMs by default")
 	flag.BoolVar(&cfg.GCOrphanVMs, "gc-orphan-vms", true, "Clean up orphan Hyper-V VMs and differencing VHDXs on startup reconciliation")
 	flag.DurationVar(&monitorInterval, "vm-monitor-interval", 30*time.Second, "Interval for checking Hyper-V VM health (0 disables)")
 
@@ -210,9 +211,9 @@ func main() {
 	}
 
 	log.Printf(
-		"Starting hyperv-vk version=%s node=%s ip=%s port=%d template=%s gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v data-disk=%s data-dir=%s default-data-gb=%d client-auth=%s kubelet-auth=%s",
+		"Starting hyperv-vk version=%s node=%s ip=%s port=%d template=%s tpm=%v gpu-p=%s mmio=%dGB/%dGB sync-drivers=%v data-disk=%s data-dir=%s default-data-gb=%d client-auth=%s kubelet-auth=%s",
 		version, cfg.NodeName, cfg.NodeIP, cfg.ListenPort, cfg.TemplateVHDX,
-		cfg.GPUPartition, cfg.GPULowMMIOGB, cfg.GPUHighMMIOGB, cfg.SyncGPUDrivers,
+		cfg.EnableTPM, cfg.GPUPartition, cfg.GPULowMMIOGB, cfg.GPUHighMMIOGB, cfg.SyncGPUDrivers,
 		cfg.DataDiskMode, cfg.DataDisksDir, cfg.DefaultDataDiskGB,
 		clientAuthMode, kubeletAuthMode,
 	)

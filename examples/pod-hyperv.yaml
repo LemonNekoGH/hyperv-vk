@@ -9,6 +9,7 @@ metadata:
     hyperv.rc.ayaka.io/gpu-high-mmio-gb: "32"
     hyperv.rc.ayaka.io/data-disk: "on"
     hyperv.rc.ayaka.io/data-disk-size-gb: "20"
+    hyperv.rc.ayaka.io/tpm: "true"
 spec:
   nodeSelector:
     kubernetes.io/os: windows

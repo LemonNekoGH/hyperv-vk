@@ -158,6 +158,57 @@ func TestResolveGPUConfig(t *testing.T) {
 	})
 }
 
+func TestResolveTPMConfig(t *testing.T) {
+	cfg := newTestConfig(t)
+
+	t.Run("uses node default when pod has no annotation", func(t *testing.T) {
+		got, err := cfg.ResolveTPMConfig(&corev1.Pod{})
+		if err != nil || got {
+			t.Fatalf("expected false by default, got %v err=%v", got, err)
+		}
+
+		onCfg := cfg
+		onCfg.EnableTPM = true
+		got, err = onCfg.ResolveTPMConfig(&corev1.Pod{})
+		if err != nil || !got {
+			t.Fatalf("expected true when node EnableTPM=true, got %v err=%v", got, err)
+		}
+	})
+
+	t.Run("applies pod annotation overrides", func(t *testing.T) {
+		onPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{AnnotationTPM: "on"},
+			},
+		}
+		if got, err := cfg.ResolveTPMConfig(onPod); err != nil || !got {
+			t.Fatalf("expected annotation=on to enable TPM, got %v err=%v", got, err)
+		}
+
+		onCfg := cfg
+		onCfg.EnableTPM = true
+		offPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{AnnotationTPM: "false"},
+			},
+		}
+		if got, err := onCfg.ResolveTPMConfig(offPod); err != nil || got {
+			t.Fatalf("expected annotation=false to override node EnableTPM=true, got %v err=%v", got, err)
+		}
+	})
+
+	t.Run("rejects invalid annotation values", func(t *testing.T) {
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{AnnotationTPM: "maybe"},
+			},
+		}
+		if _, err := cfg.ResolveTPMConfig(pod); err == nil {
+			t.Errorf("expected error for invalid %s annotation", AnnotationTPM)
+		}
+	})
+}
+
 func TestProviderCreateAndDeletePod(t *testing.T) {
 	cfg := newTestConfig(t)
 	vm := &fakeVMManager{}
@@ -179,6 +230,7 @@ func TestProviderCreateAndDeletePod(t *testing.T) {
 			Name:      "win-desktop",
 			Annotations: map[string]string{
 				AnnotationGPUPartition: "on",
+				AnnotationTPM:          "true",
 			},
 		},
 		Spec: corev1.PodSpec{
@@ -206,7 +258,7 @@ func TestProviderCreateAndDeletePod(t *testing.T) {
 	if len(vm.started) != 1 {
 		t.Fatalf("expected 1 started VM, got %d", len(vm.started))
 	}
-	if vm.started[0].GPU.Mode != "on" || vm.started[0].MemoryGB != 4 || vm.started[0].MaxMemoryGB != 8 {
+	if vm.started[0].GPU.Mode != "on" || !vm.started[0].EnableTPM || vm.started[0].MemoryGB != 4 || vm.started[0].MaxMemoryGB != 8 {
 		t.Fatalf("unexpected VMSpec: %+v", vm.started[0])
 	}
 	if len(guest.tasks) != 1 || guest.tasks[0] != "rc-kube-serve" {
@@ -576,5 +628,19 @@ func TestProviderDataDiskPersistsAcrossPodRecreateAndSafeDelete(t *testing.T) {
 	}
 	if !vm.started[1].DataDisk.Enabled || vm.started[1].DataDisk.Path != wantDataDisk {
 		t.Fatalf("expected recreated workspace pod to reuse %q, got %+v", wantDataDisk, vm.started[1].DataDisk)
+	}
+}
+
+func TestConfigureNodeSetsTPMLabel(t *testing.T) {
+	cfg := newTestConfig(t)
+	cfg.EnableTPM = true
+	p, err := New(cfg, &fakeVMManager{}, &fakeGuestClient{healthOk: true})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	node := &corev1.Node{}
+	p.ConfigureNode(node)
+	if node.Labels[LabelTPM] != "true" {
+		t.Fatalf("expected node label %s=true, got %q", LabelTPM, node.Labels[LabelTPM])
 	}
 }
